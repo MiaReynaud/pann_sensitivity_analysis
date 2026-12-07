@@ -638,20 +638,501 @@ p_boxplots <- ggplot(
 print(p_boxplots)
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 # ============================================================
-# 14. COMPARAISON DES RESULTATS AU SCENARIO DE REFERENCE
+# ANALYSE DE SENSIBILITE GLOBALE
+# Impact des 14 parametres sur les 3 indicateurs
 # ============================================================
 
-reference_comparison <- summary_sensi %>%
-  filter(initialNumberOfFishers == reference_value) %>%
-  select(
-    variable_label,
-    n,
-    mean,
-    sd,
-    lower_CI,
-    upper_CI
+library(tidyverse)
+library(patchwork)
+
+# ============================================================
+# 1. DOSSIER CONTENANT LES CSV
+# ============================================================
+
+data_dir <- "C:/Users/mreynaud/Cormas/Models/pann-ecological-model/output"
+
+
+# ============================================================
+# 2. VALEURS DE REFERENCE DES PARAMETRES
+# ============================================================
+
+reference_values <- c(
+  numberOfFishers = 100,
+  fishedAreaPerHour = 56,
+  numberOfFishingHoursPerDay = 4,
+  numberOfFishingDayPerMbissa = 10,
+  probabilityOfAdaptativeProfile = 0.734,
+  probabilityOfMangroveMudflatProfile = 0.1037,
+  probabilityOfVillageMudflatProfile = 0.1623,
+  minShellfishSize = 15,
+  maxShellfishSize = 35,
+  biologicalRestDuration = 4,
+  shellfishGrowthRate = 0.00203,
+  naturalDeathRate = 0.00219,
+  recruitmentRateMultiplier = 1,
+  totalFisheableArea = 1572600
+)
+
+
+# ============================================================
+# 3. NOMS DES PARAMETRES POUR LES GRAPHIQUES
+# ============================================================
+
+parameter_labels <- c(
+  numberOfFishers = "Nombre initial de pêcheuses",
+  fishedAreaPerHour = "Surface pêchée par heure",
+  numberOfFishingHoursPerDay = "Heures de pêche par jour",
+  numberOfFishingDayPerMbissa = "Jours de pêche par Mbissa",
+  probabilityOfAdaptativeProfile = "Probabilité d'être profil adaptatif",
+  probabilityOfMangroveMudflatProfile = "Probabilité d'être profil jaune",
+  probabilityOfVillageMudflatProfile = "Probabilité d'être profil vert",
+  minShellfishSize = "Taille minimale de capture",
+  maxShellfishSize = "Taille maximale de capture",
+  biologicalRestDuration = "Durée du repos biologique",
+  shellfishGrowthRate = "Vitesse de croissance",
+  naturalDeathRate = "Taux de mortalité naturelle",
+  recruitmentRateMultiplier = "Multiplicateur du taux de recrutement",
+  totalFisheableArea = "Surface pêchable"
+)
+
+
+# ============================================================
+# 4. INDICATEURS DE SORTIE
+# ============================================================
+
+indicators <- c(
+  "Average number of cohorts",
+  "Average daily earnings",
+  "Total available fresh biomass (g)"
+)
+
+indicator_labels <- c(
+  "Average number of cohorts" = "Nombre moyen de cohortes",
+  "Average daily earnings" = "Revenus journaliers moyens",
+  "Total available fresh biomass (g)" = "Biomasse fraîche disponible (g)"
+)
+
+
+# ============================================================
+# 5. FONCTION DE LECTURE D'UN FICHIER
+# ============================================================
+
+read_parameter_file <- function(param) {
+  
+  file_path <- file.path(
+    data_dir,
+    paste0(param, ".csv")
+  )
+  
+  if (!file.exists(file_path)) {
+    stop(paste("Fichier introuvable :", file_path))
+  }
+  
+  df <- read_csv(
+    file_path,
+    show_col_types = FALSE
+  )
+  
+  # Vérification des colonnes de sortie
+  missing_indicators <- setdiff(indicators, names(df))
+  
+  if (length(missing_indicators) > 0) {
+    stop(
+      paste(
+        "Colonnes manquantes dans", param,
+        ":",
+        paste(missing_indicators, collapse = ", ")
+      )
+    )
+  }
+  
+  # Identification de la colonne contenant la valeur du paramètre
+  parameter_column <- param
+  
+  # Cas particulier : nombre initial de pêcheuses
+  if (
+    param == "numberOfFishers" &&
+    !parameter_column %in% names(df) &&
+    "initialNumberOfFishers" %in% names(df)
+  ) {
+    parameter_column <- "initialNumberOfFishers"
+  }
+  
+  if (!parameter_column %in% names(df)) {
+    stop(
+      paste(
+        "Colonne du paramètre introuvable dans",
+        param, ".csv :", parameter_column
+      )
+    )
+  }
+  
+  df %>%
+    mutate(
+      parameter_value = as.numeric(.data[[parameter_column]]),
+      parameter = param
+    ) %>%
+    pivot_longer(
+      cols = all_of(indicators),
+      names_to = "indicator",
+      values_to = "value"
+    )
+}
+
+
+# ============================================================
+# 6. IMPORTATION DE TOUS LES FICHIERS
+# ============================================================
+
+all_parameters <- names(reference_values)
+
+data_all <- map_dfr(
+  all_parameters,
+  read_parameter_file
+)
+
+# Vérification des données importées
+if (nrow(data_all) == 0) {
+  stop("Aucune donnée n'a été importée.")
+}
+
+
+# ============================================================
+# 7. CALCUL DES MOYENNES PAR VALEUR TESTEE
+# ============================================================
+
+summary_all <- data_all %>%
+  group_by(
+    parameter,
+    indicator,
+    parameter_value
+  ) %>%
+  summarise(
+    n = sum(!is.na(value)),
+    mean = if (all(is.na(value))) NA_real_ else mean(value, na.rm = TRUE),
+    sd = if (sum(!is.na(value)) < 2) NA_real_ else sd(value, na.rm = TRUE),
+    se = sd / sqrt(n),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    lower_CI = mean - 1.96 * se,
+    upper_CI = mean + 1.96 * se
   )
 
-cat("\n===== SCENARIO DE REFERENCE : 100 PECHERES =====\n")
-print(reference_comparison)
+
+# ============================================================
+# 8. CALCUL DE LA VALEUR DE REFERENCE
+# ============================================================
+
+# Interpolation lineaire de la moyenne de reference
+# si la valeur de reference n'est pas exactement testee.
+
+calculate_reference <- function(df, reference_value, param) {
+  
+  # Suppression des valeurs manquantes et tri des valeurs testees
+  df_valid <- df %>%
+    filter(
+      !is.na(parameter_value),
+      !is.na(mean)
+    ) %>%
+    arrange(parameter_value)
+  
+  x <- df_valid$parameter_value
+  y <- df_valid$mean
+  
+  # Vérification de la présence de données
+  if (length(x) < 2) {
+    stop(
+      paste(
+        "Pas assez de valeurs disponibles pour interpoler",
+        "le paramètre :", param
+      )
+    )
+  }
+  
+  # Vérification de la plage de valeurs testées
+  if (
+    reference_value < min(x) ||
+    reference_value > max(x)
+  ) {
+    stop(
+      paste(
+        "La valeur de référence", reference_value,
+        "est hors de la plage testée pour le paramètre",
+        param
+      )
+    )
+  }
+  
+  # Interpolation linéaire
+  reference_mean <- approx(
+    x = x,
+    y = y,
+    xout = reference_value,
+    ties = mean
+  )$y
+  
+  return(reference_mean)
+}
+
+
+# ============================================================
+# 9. VARIATION EN POURCENTAGE PAR RAPPORT A LA REFERENCE
+# ============================================================
+
+summary_sensitivity <- summary_all %>%
+  group_by(parameter, indicator) %>%
+  group_modify(
+    ~ {
+      
+      param <- .y$parameter[[1]]
+      
+      ref_value <- reference_values[[param]]
+      
+      # Pas de calcul de référence pour maxShellfishSize
+      if (is.na(ref_value)) {
+        return(
+          .x %>%
+            mutate(
+              reference_mean = NA_real_,
+              percentage_change = NA_real_,
+              lower_change = NA_real_,
+              upper_change = NA_real_
+            )
+        )
+      }
+      
+      reference_mean <- calculate_reference(
+        .x,
+        ref_value,
+        param
+      )
+      
+      if (is.na(reference_mean) || reference_mean == 0) {
+        stop(
+          paste(
+            "La moyenne de référence est nulle ou manquante pour",
+            param
+          )
+        )
+      }
+      
+      .x %>%
+        mutate(
+          reference_mean = reference_mean,
+          percentage_change =
+            100 * (mean - reference_mean) / abs(reference_mean),
+          lower_change =
+            100 * (lower_CI - reference_mean) / abs(reference_mean),
+          upper_change =
+            100 * (upper_CI - reference_mean) / abs(reference_mean)
+        )
+    }
+  ) %>%
+  ungroup() %>%
+  mutate(
+    parameter_label = recode(
+      parameter,
+      !!!parameter_labels
+    ),
+    indicator_label = recode(
+      indicator,
+      !!!indicator_labels
+    )
+  )
+
+
+# ============================================================
+# 10. ORDRE DES PARAMETRES
+# ============================================================
+
+summary_sensitivity <- summary_sensitivity %>%
+  mutate(
+    parameter_label = factor(
+      parameter_label,
+      levels = unname(parameter_labels[all_parameters])
+    ),
+    
+    indicator_label = factor(
+      indicator_label,
+      levels = unname(indicator_labels[indicators])
+    )
+  )
+
+
+# ============================================================
+# 11. FIGURE GLOBALE
+# ============================================================
+
+p_global <- ggplot(
+  summary_sensitivity,
+  aes(
+    x = parameter_value,
+    y = percentage_change
+  )
+) +
+  
+  # Zone de variabilite
+  geom_ribbon(
+    aes(
+      ymin = lower_change,
+      ymax = upper_change
+    ),
+    fill = "grey75",
+    alpha = 0.5
+  ) +
+  
+  # Courbe moyenne
+  geom_line(
+    color = "grey20",
+    linewidth = 0.8
+  ) +
+  
+  # Points moyens
+  geom_point(
+    color = "grey10",
+    size = 1.5
+  ) +
+  
+  # Ligne de reference
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed",
+    color = "red",
+    linewidth = 0.5
+  ) +
+  
+  # Une colonne par parametre, une ligne par indicateur
+  facet_grid(
+    rows = vars(indicator_label),
+    cols = vars(parameter_label),
+    scales = "free_x"
+  ) +
+  
+  theme_minimal(base_size = 11) +
+  
+  theme(
+    strip.text.x = element_text(
+      angle = 45,
+      hjust = 0
+    ),
+    
+    strip.text.y = element_text(
+      face = "bold"
+    ),
+    
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1,
+      size = 7
+    ),
+    
+    panel.spacing = unit(0.8, "lines"),
+    
+    plot.title = element_text(
+      face = "bold",
+      size = 14
+    )
+  ) +
+  
+  labs(
+    title = "Analyse de sensibilité globale du modèle",
+    
+    subtitle = paste(
+      "Variation des indicateurs par rapport à leur valeur dans le scénario de référence"
+    ),
+    
+    x = "Valeur du paramètre testé",
+    
+    y = "Variation par rapport à la référence (%)"
+  )
+
+
+# Affichage de la figure
+print(p_global)
+
+ggsave(
+  filename = "Analyse_sensibilite_globale_A4.png",
+  plot = p_global,
+  width = 29.7,
+  height = 21,
+  units = "cm",
+  dpi = 300,
+  bg = "white"
+)
+
